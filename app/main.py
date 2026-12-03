@@ -1,50 +1,48 @@
-import os
-from datetime import datetime, timedelta, timezone
-import jwt
-from dotenv import load_dotenv
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, Depends, HTTPException
-from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
-from pwdlib import PasswordHash
+from fastapi.security import OAuth2PasswordRequestForm
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+from app.database import Base, engine, get_db
+from app.models import User
+from app.schemas import Registration
+from app.auth import passwords, DUMMY_HASH, unauthorized, issue_token, current_user
 
-load_dotenv()
-SECRET = os.environ["JWT_SECRET"]
-USERNAME = os.environ["APP_USERNAME"]
-PASSWORD_HASH = os.environ["APP_PASSWORD_HASH"]
-if len(SECRET.encode()) < 32 or not USERNAME or not PASSWORD_HASH.startswith("$argon2id$"):
-    raise RuntimeError("Configure a strong JWT secret and Argon2id password hash")
-passwords = PasswordHash.recommended()
-app = FastAPI(title="Data Science API")
-bearer = OAuth2PasswordBearer(tokenUrl="token")
+@asynccontextmanager
+async def lifespan(app):
+    Base.metadata.create_all(engine)
+    yield
 
-def unauthorized():
-    return HTTPException(401, "Invalid credentials or token", headers={"WWW-Authenticate": "Bearer"})
+app = FastAPI(title="Data Science API", lifespan=lifespan)
+
+@app.post("/register", status_code=201)
+def register(data: Registration, db: Session = Depends(get_db)):
+    user = User(username=data.username, password_hash=passwords.hash(data.password))
+    db.add(user)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Username already exists")
+    return {"username": data.username}
 
 @app.post("/token")
-def login(form: OAuth2PasswordRequestForm = Depends()):
-    valid = passwords.verify(form.password, PASSWORD_HASH)
-    if not valid or form.username != USERNAME:
+def login(form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
+    user = db.scalar(select(User).where(User.username == form.username))
+    valid = passwords.verify(form.password, user.password_hash if user else DUMMY_HASH)
+    if not valid or user is None:
         raise unauthorized()
-    now = datetime.now(timezone.utc)
-    token = jwt.encode({"sub": USERNAME, "iat": now, "exp": now + timedelta(minutes=15), "iss": "datascience", "aud": "datascience-api"}, SECRET, algorithm="HS256")
-    return {"access_token": token, "token_type": "bearer"}
-
-def current_user(token: str = Depends(bearer)):
-    try:
-        claims = jwt.decode(token, SECRET, algorithms=["HS256"], issuer="datascience", audience="datascience-api", options={"require": ["sub", "iat", "exp", "iss", "aud"]})
-        if claims["sub"] != USERNAME:
-            raise unauthorized()
-        return claims["sub"]
-    except jwt.InvalidTokenError:
-        raise unauthorized()
+    return {"access_token": issue_token(user), "token_type": "bearer"}
 
 @app.get("/health")
 def health():
     return {"status": "ok"}
 
 @app.get("/me")
-def me(user: str = Depends(current_user)):
-    return {"username": user}
+def me(user: User = Depends(current_user)):
+    return {"username": user.username}
 
 @app.post("/predict")
-def predict(user: str = Depends(current_user)):
+def predict(user: User = Depends(current_user)):
     raise HTTPException(501, "Model not configured yet")
