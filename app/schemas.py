@@ -1,0 +1,5 @@
+from pydantic import BaseModel, Field
+
+class Registration(BaseModel):
+    username: str = Field(min_length=3, max_length=80, pattern=r"^[a-zA-Z0-9_.-]+$")
+    password: str = Field(min_length=12, max_length=128)
