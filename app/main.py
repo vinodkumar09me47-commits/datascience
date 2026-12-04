@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.database import Base, engine, get_db
 from app.models import User
 from app.schemas import Registration
+from app.inference import PredictionRequest, predict_features
 from app.auth import passwords, DUMMY_HASH, unauthorized, issue_token, current_user
 
 @asynccontextmanager
@@ -44,5 +45,5 @@ def me(user: User = Depends(current_user)):
     return {"username": user.username}
 
 @app.post("/predict")
-def predict(user: User = Depends(current_user)):
-    raise HTTPException(501, "Model not configured yet")
+def predict(request: PredictionRequest, user: User = Depends(current_user)):
+    return predict_features(request)
