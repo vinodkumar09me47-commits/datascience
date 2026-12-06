@@ -6,3 +6,15 @@ __pycache__/
 *.joblib
 
 data/*.csv
+
+.env.*
+!.env.example
+.ipynb_checkpoints/
+/data/features/
+/models/
+/reports/
+/mlflow.db*
+/mlruns/
+/mlartifacts/
+.coverage
+htmlcov/
